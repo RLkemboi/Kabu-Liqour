@@ -1,0 +1,23 @@
+{
+  "name": "liqa-kabu-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@preact/signals": "^2.12.0",
+    "@supabase/supabase-js": "^2.120.1",
+    "@tanstack/preact-query": "^5.108.7",
+    "preact": "^10.29.8"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.6",
+    "typescript": "5.9",
+    "vite": "^7.3.8"
+  }
+}

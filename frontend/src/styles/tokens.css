@@ -1,0 +1,28 @@
+/* LIQA KABU design tokens (from the approved mockup, 10-17 Dec 2026). */
+:root {
+  --blue: #16246B;
+  --blue-hi: #24358F;
+  --blue-deep: #0A1240;
+  --paper: #F4EFE6;   /* soft off-white */
+  --snow: #FFFAFA;
+  --maroon: #7B1E2E;  /* the one confirm accent */
+  --maroon-hi: #962638;
+  --ink: #141A33;
+  --muted: #5A6080;
+  --line: rgba(20, 26, 51, .12);
+  --green: #1F7A4D;
+  --amber: #B4690E;
+  --red: #B3261E;
+
+  --serif: 'DM Serif Display', Georgia, 'Times New Roman', serif;
+  --sans: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  --r-sm: 10px;
+  --r: 16px;
+  --r-lg: 24px;
+  --shadow: 0 10px 30px rgba(10, 18, 64, .12);
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --home-bg: radial-gradient(120% 70% at 50% 40%, #24358F 0%, #16246B 45%, #0A1240 100%);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}

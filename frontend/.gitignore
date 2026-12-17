@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+# Test-only bottle photos from retailers: never commit them (see public/bottles/README.md)
+public/bottles/*
+!public/bottles/README.md

@@ -1,0 +1,58 @@
+/* Admin dashboard: desktop first, still usable on a phone. */
+.admin { min-height: 100dvh; background: #F3F4F8; color: var(--ink); }
+.admin-head { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 20px; padding: 12px 20px; background: var(--blue); color: var(--snow); flex-wrap: wrap; }
+.admin-head .small { color: rgba(255, 250, 250, .75); text-decoration: none; margin-left: auto; }
+.admin-tag { font-family: var(--sans); font-size: 10px; font-weight: 700; letter-spacing: .14em; padding: 3px 6px; border-radius: 5px; background: var(--maroon); vertical-align: middle; margin-left: 6px; }
+.admin-tabs { display: flex; gap: 4px; overflow-x: auto; }
+.admin-tabs a { padding: 8px 12px; border-radius: 8px; font-size: 14px; font-weight: 500; text-decoration: none; color: rgba(255, 250, 250, .75); white-space: nowrap; }
+.admin-tabs a.on { background: rgba(255, 255, 255, .14); color: var(--snow); }
+.admin-alerts { display: grid; gap: 6px; padding: 10px 20px 0; max-width: 1200px; margin: 0 auto; }
+.admin-alert { padding: 10px 14px; border-radius: 10px; font-size: 14px; font-weight: 500; }
+.admin-alert.red { background: #FBE9EC; color: #6B1424; }
+.admin-alert.amber { background: #FDF1DF; color: #7A4508; }
+.admin-alert a { color: inherit; font-weight: 700; }
+.admin-main { max-width: 1200px; margin: 0 auto; padding: 18px 20px 40px; display: grid; gap: 16px; align-content: start; }
+.admin-main h1 { font-family: var(--serif); font-size: 28px; }
+.admin .page { max-width: none; min-height: 0; padding: 0; }
+.admin .card { border-radius: 14px; }
+
+/* Tables */
+.table-wrap { overflow-x: auto; background: var(--snow); border-radius: 14px; box-shadow: 0 1px 0 var(--line); }
+.table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table th { text-align: left; font-size: 11px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.table td { padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.table tr:last-child td { border-bottom: 0; }
+.table.compact td, .table.compact th { padding: 6px 10px; }
+.table tr.clickable { cursor: pointer; }
+.table tr.clickable:hover td { background: #F6F7FB; }
+.table tr.faded td { opacity: .5; }
+.table td.low, .low { color: var(--red); font-weight: 700; }
+.admin input.num { width: 96px; min-height: 36px; padding: 0 8px; font-size: 14px; }
+.admin input.small-num { width: 64px; }
+.admin input.time { width: 110px; min-height: 36px; font-size: 14px; }
+.admin .inline { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+
+/* Buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; padding: 0 16px; border-radius: 10px; background: var(--blue); color: var(--snow); font-weight: 600; font-size: 14px; white-space: nowrap; transition: transform .15s var(--ease), background .2s; }
+.btn:active:not(:disabled) { transform: scale(.97); }
+.btn.maroon { background: var(--maroon); }
+.btn.green { background: var(--green); }
+.btn.ghost { background: transparent; color: var(--blue); border: 1px solid var(--line); }
+.btn.small { min-height: 32px; padding: 0 10px; font-size: 13px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* Order detail */
+.detail { display: grid; gap: 16px; }
+.detail-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; }
+.pay-box { display: grid; gap: 8px; padding: 14px; border-radius: 12px; background: #EEF1FA; }
+.pay-box .big, .big { font-size: 22px; font-weight: 700; }
+.handover { display: grid; gap: 10px; padding: 14px; border-radius: 12px; border: 1px dashed var(--line); }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: end; }
+.sticky { position: sticky; top: 64px; z-index: 4; }
+.admin .solid { font-weight: 700; }
+.admin .ghost { opacity: .85; }
+
+@media (max-width: 640px) {
+  .admin-head { gap: 10px; padding: 10px 14px; }
+  .admin-main { padding: 14px 12px 32px; }
+}

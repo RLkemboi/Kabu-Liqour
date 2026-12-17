@@ -1,0 +1,10 @@
+const P = { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' } as const;
+export const IconUser = () => <svg width="20" height="20" viewBox="0 0 24 24" {...P}><circle cx="12" cy="8" r="4" /><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg>;
+export const IconBag = () => <svg width="20" height="20" viewBox="0 0 24 24" {...P}><path d="M5 8h14l-1.2 11.1a2 2 0 0 1-2 1.9H8.2a2 2 0 0 1-2-1.9z" /><path d="M9 8V6a3 3 0 0 1 6 0v2" /></svg>;
+export const IconFilter = () => <svg width="19" height="19" viewBox="0 0 24 24" {...P} stroke-width={2}><path d="M4 6h16M7 12h10M10 18h4" /></svg>;
+export const IconLeft = () => <svg width="18" height="18" viewBox="0 0 24 24" {...P} stroke-width={2}><path d="M15 5l-7 7 7 7" /></svg>;
+export const IconRight = () => <svg width="18" height="18" viewBox="0 0 24 24" {...P} stroke-width={2}><path d="M9 5l7 7-7 7" /></svg>;
+export const IconCopy = () => <svg width="16" height="16" viewBox="0 0 24 24" {...P}><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>;
+export const IconCheck = () => <svg width="16" height="16" viewBox="0 0 24 24" {...P} stroke-width={2.4}><path d="M5 12l5 5 9-10" /></svg>;
+export const IconPhone = () => <svg width="18" height="18" viewBox="0 0 24 24" {...P}><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2" /></svg>;
+export const IconChat = () => <svg width="18" height="18" viewBox="0 0 24 24" {...P}><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z" /></svg>;

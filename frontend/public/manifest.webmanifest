@@ -1,0 +1,10 @@
+{
+  "name": "LIQA KABU",
+  "short_name": "LIQA KABU",
+  "description": "Spirits delivered around Kabarak. Adults 18+ only.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#16246B",
+  "theme_color": "#16246B",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
