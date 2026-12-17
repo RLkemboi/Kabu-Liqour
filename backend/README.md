@@ -9,11 +9,13 @@ cd backend
 npm install
 cp .env.example .env            # then fill in DATABASE_URL and JWT_SECRET
 npx prisma migrate deploy       # creates the tables
-SEED_ACCESS_CODE=123456 SEED_ADMIN_PHONE=07XXXXXXXX SEED_ADMIN_PASSWORD=choose-one npm run db:seed
+SEED_ADMIN_PHONE=07XXXXXXXX SEED_ADMIN_PASSWORD=choose-one npm run db:seed
 npm run dev                     # API on http://localhost:8787
 ```
 
-On Windows PowerShell, set seed variables first: `$env:SEED_ACCESS_CODE="123456"` and so on, then `npm run db:seed`.
+On Windows PowerShell, set seed variables first (`$env:SEED_ADMIN_PHONE="07..."` and so on), then `npm run db:seed`.
+
+Access codes: run `node scripts/hash-access-code.js <6 digits>` and put the output in `CUSTOMER_ACCESS_CODE_HASH` / `ADMIN_ACCESS_CODE_HASH`. Without them (outside production) codes are not asked for.
 
 Tests need a separate, empty Postgres database whose name ends in `_test` (it is wiped each run):
 
@@ -38,7 +40,8 @@ The seed only adds what is missing; it never overwrites or deletes.
 | Rule | Where |
 | --- | --- |
 | 18+ by date of birth (Nairobi date) | sign-up and every order |
-| 6-digit access code entered once (stands in for SMS) | every order |
+| 6-digit customer access code entered once (stands in for SMS) | every order |
+| Admin code entered at each sign-in (12 h proof) | every admin route |
 | Legal hours per weekday, Africa/Nairobi time | `/quote`, every order |
 | Licence number present and not expired | `/store`, `/quote`, every order; admin red alert 14 days before |
 | Sales mode Delivery vs Showcase (legal fallback switch) | `/store`, `/quote`, every order |
@@ -61,15 +64,16 @@ Customer (send `Authorization: Bearer <token>` where marked 🔒)
 | GET | `/api/catalog` | Types, products with 3 sizes (price, in stock), bundles with anchor and saving |
 | GET | `/api/places` | Delivery places with fee |
 | POST | `/api/quote` | Server-priced cart: `{items:[{type:'single',productSizeId,qty}\|{type:'bundle',bundleId,qty}], fulfilment, placeId?}` |
-| POST | `/api/auth/signup` | `{name, phone, dateOfBirth:'YYYY-MM-DD', password}` |
-| POST | `/api/auth/login` | `{phone, password}` |
-| POST | `/api/auth/access-code` 🔒 | `{code:'123456'}` |
-| GET | `/api/auth/me` 🔒 | Current user |
+| GET | `/api/auth/me` 🔒 | Current user (or null) and the steps still needed: `needs.profile`, `needs.accessCode`, `needs.adminCode` |
+| POST | `/api/auth/profile` 🔒 | `{name, dateOfBirth:'YYYY-MM-DD'}` once after sign-up. Under 18: refused, logged, sign-in deleted |
+| POST | `/api/auth/access-code` 🔒 | `{code}`: customer code, once. 8 wrong in 15 min locks the account for 15 min |
+| POST | `/api/auth/admin-code` 🔒 | `{code}`: admin code, each sign-in. Returns `{proof}`; send it as `x-access-proof` on admin calls |
+| POST | `/api/auth/dev/signup`, `/api/auth/dev/login` | Local mode only: `{phone, password}` → `{token}` (stands in for Supabase) |
 | POST | `/api/orders` 🔒 | Quote body + `mpesaCode, agreedIdCheck:true, room?, floor?, dropOff? ('DOOR'\|'GATE'), note?` |
 | GET | `/api/orders` 🔒 | My orders |
 | GET | `/api/orders/:id` 🔒 | One order, customer view (simple status; rider only while on the way) |
 
-Admin (all 🔒, role ADMIN)
+Admin (all 🔒, role ADMIN, plus `x-access-proof` when the admin code is configured)
 
 | Method | Path | What |
 | --- | --- | --- |
@@ -88,7 +92,6 @@ Admin (all 🔒, role ADMIN)
 | GET/POST/PATCH | `/api/admin/places[/:id]` | Places, distance, block with reason |
 | GET/PATCH | `/api/admin/settings` | Till, WhatsApp, licence, sales mode, fees, pickup, min age (never below 18) |
 | PUT | `/api/admin/hours` | All 7 weekdays `[{weekday, opensAt, closesAt, closed}]` |
-| POST | `/api/admin/access-code` | Change the 6-digit access code |
 | GET | `/api/admin/users`, POST `/api/admin/users/:id/role` | Make someone ADMIN or CUSTOMER |
 | GET | `/api/admin/audit` | Who did what, when |
 
@@ -98,7 +101,18 @@ Staff status → what the customer sees:
 
 `NEW` → Placed · `PAYMENT_REJECTED` → Payment problem · `PAID` → Payment confirmed · `PACKING`, `RIDER_ASSIGNED` → Preparing · `ON_THE_WAY` → On the way (rider name and phone shown) · `READY_FOR_PICKUP` → Ready for pickup · `DELIVERED` → Delivered / Collected · `REFUSED` → Not delivered · `CANCELLED` → Cancelled.
 
-## Accounts
+## Accounts (same as Kabu Eats)
 
-`AUTH_MODE=local` stores bcrypt hashes in `User.passwordHash` and signs its own tokens: good for development and tests.
-`AUTH_MODE=supabase` creates phone users through the Supabase Admin API (confirmed, no SMS) and signs in with phone + password; the API verifies Supabase tokens with the project's JWKS. The `User` row uses the Supabase user id. Supabase mode is written but **not yet tested against a real Supabase project**.
+Copied from Kabu Eats `server/src/auth/` and `web/src/api/auth.ts`, with LIQA's changes.
+
+1. The **browser** signs up and signs in with Supabase Auth: `auth.signUp({ phone, password, options: { data: { name } } })`, `auth.signInWithPassword({ phone, password })`. Phones are `+2547XXXXXXXX`. If "Confirm phone" is on in Supabase, the customer also enters the SMS code (`verifyOtp`); at launch it is off (no SMS).
+2. The API verifies the Supabase access token with the project's JWKS (ES256/RS256, issuer and audience checked) and finds the `User` row by the Supabase user id. A confirmed phone change is synced to our row.
+3. **LIQA change:** there is no row until the customer sends name + date of birth to `POST /api/auth/profile`. The server refuses under 18 (logged, and the Supabase sign-in is deleted). Phones listed in `ADMIN_PHONES` get role ADMIN; everyone else is CUSTOMER. No staff roles.
+4. Customer access code: one shared code, entered once. The server writes `app_metadata.access_code_ok` in Supabase (users can't edit that) and on our row. The app then refreshes its session.
+5. Admin code: a second shared code, entered at every sign-in. It returns a 12-hour HMAC proof tied to that sign-in session, sent as `x-access-proof` (Kabu Eats' staff-code proof).
+
+Supabase settings: Phone provider ON, "Confirm phone" OFF at launch.
+
+`AUTH_MODE=local` (development and tests) replaces step 1 with `/api/auth/dev/signup` and `/dev/login`, backed by the `LocalCredential` table. It cannot start when `NODE_ENV=production`.
+
+Supabase mode has been tested with a fake JWKS server (token checks). It has **not yet been tested against a real Supabase project**.

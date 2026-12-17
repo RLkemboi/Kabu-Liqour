@@ -4,7 +4,8 @@
 //   Buy price = 80% of sell price (mock margin). Stock = 12 per size.
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import { randomInt, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
+import { normalisePhone } from '../src/domain/phone.js';
 
 const prisma = new PrismaClient();
 const r10 = (v) => Math.round(v / 10) * 10;
@@ -49,18 +50,11 @@ const PLACES = [['Kapken', 400], ['Kapken 2', 450], ['Pink House', 350], ['Purpl
 
 async function main() {
   // Store settings: placeholders that Lakson must replace in admin before launch.
-  const existing = await prisma.storeSettings.findUnique({ where: { id: 1 } });
-  let accessCode = null;
-  if (!existing) {
-    accessCode = process.env.SEED_ACCESS_CODE || String(randomInt(0, 1_000_000)).padStart(6, '0');
-    await prisma.storeSettings.create({
-      data: {
-        id: 1, tillNumber: '123456', whatsappNumber: '254700000000',
-        licenceNo: 'TEMPLATE-LICENCE', licenceExpiry: new Date('2027-06-30T00:00:00Z'),
-        accessCodeHash: await bcrypt.hash(accessCode, 10)
-      }
-    });
-  }
+  // Access codes are not stored here: they are scrypt hashes in CUSTOMER_ACCESS_CODE_HASH / ADMIN_ACCESS_CODE_HASH.
+  await prisma.storeSettings.upsert({
+    where: { id: 1 }, update: {},
+    create: { id: 1, tillNumber: '123456', whatsappNumber: '254700000000', licenceNo: 'TEMPLATE-LICENCE', licenceExpiry: new Date('2027-06-30T00:00:00Z') }
+  });
   // 10:00 to midnight every day: blueprint default, still to be confirmed with Nakuru County.
   for (let d = 0; d < 7; d++) {
     await prisma.storeHours.upsert({ where: { weekday: d }, update: {}, create: { weekday: d, opensAt: '10:00', closesAt: '24:00' } });
@@ -96,18 +90,19 @@ async function main() {
     await prisma.place.upsert({ where: { name }, update: {}, create: { name, distanceM, sortOrder: i } });
   }
 
-  // First admin, local auth only. In Supabase mode, put the phone in ADMIN_PHONES and sign up in the app.
-  const adminPhone = process.env.SEED_ADMIN_PHONE, adminPw = process.env.SEED_ADMIN_PASSWORD;
-  if (adminPhone && adminPw && (process.env.AUTH_MODE || 'local') === 'local') {
-    const phone = adminPhone.replace(/\D/g, '').replace(/^0/, '254');
+  // First admin for local dev only. With Supabase: put the phone in ADMIN_PHONES and sign up in the app.
+  const phone = normalisePhone(process.env.SEED_ADMIN_PHONE || ''), adminPw = process.env.SEED_ADMIN_PASSWORD;
+  if (phone && adminPw && (process.env.AUTH_MODE || 'local') === 'local') {
+    const cred = await prisma.localCredential.upsert({
+      where: { phone }, update: {}, create: { id: randomUUID(), phone, passwordHash: await bcrypt.hash(adminPw, 12) }
+    });
     await prisma.user.upsert({
       where: { phone }, update: { role: 'ADMIN' },
-      create: { id: randomUUID(), phone, name: 'Admin', dateOfBirth: new Date('1990-01-01T00:00:00Z'), role: 'ADMIN', accessVerified: true, passwordHash: await bcrypt.hash(adminPw, 12) }
+      create: { id: cred.id, phone, name: 'Admin', dateOfBirth: new Date('1990-01-01T00:00:00Z'), role: 'ADMIN', accessVerified: true }
     });
   }
 
   console.log(`Seeded ${PRODUCTS.length} products x 3 sizes, ${BUNDLES.length} bundles, ${PLACES.length} places.`);
-  if (accessCode && !process.env.SEED_ACCESS_CODE) console.log(`Access code (shown once, change it in admin): ${accessCode}`);
 }
 
 main().finally(() => prisma.$disconnect());

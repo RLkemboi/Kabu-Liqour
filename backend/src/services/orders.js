@@ -30,7 +30,6 @@ export async function placeOrder(db, user, input, now = new Date()) {
   const blocks = orderingBlocks(store, now);
   if (blocks.length) throw conflict(blocks[0].code, blocks[0].message, { blocks });
   if (!isOldEnough(user.dateOfBirth, store.settings.minAge, now)) throw forbidden(`You must be ${store.settings.minAge} or older to order.`);
-  if (!user.accessVerified) throw new AppError(403, 'ACCESS_CODE_REQUIRED', 'Enter the 6-digit access code first.');
   const mpesaCode = normaliseMpesaCode(body.mpesaCode);
   if (!mpesaCode) throw bad('MPESA_CODE_INVALID', 'Check the M-Pesa code: it has 10 letters and numbers, like SLK4H7XQ2P.');
 

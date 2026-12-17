@@ -19,13 +19,12 @@ export function loadConfig() {
     jwtSecret: authMode === 'local' ? required('JWT_SECRET') : null,
     supabase: authMode === 'supabase' ? {
       url: required('SUPABASE_URL').replace(/\/$/, ''),
-      anonKey: required('SUPABASE_ANON_KEY'),
-      serviceRoleKey: required('SUPABASE_SERVICE_ROLE_KEY'),
-      jwtSecret: env.SUPABASE_JWT_SECRET || null // only for older projects with HS256 tokens
+      serviceRoleKey: required('SUPABASE_SERVICE_ROLE_KEY')
     } : null
   };
-  if (cfg.authMode === 'local' && cfg.nodeEnv === 'production' && cfg.jwtSecret.length < 32) {
-    throw new Error('JWT_SECRET must be at least 32 characters in production');
+  if (cfg.authMode === 'local' && cfg.nodeEnv === 'production') {
+    throw new Error('AUTH_MODE=local is for development only. Use AUTH_MODE=supabase in production.');
   }
+  if (cfg.authMode === 'local' && cfg.jwtSecret.length < 32) throw new Error('JWT_SECRET must be at least 32 characters.');
   return cfg;
 }

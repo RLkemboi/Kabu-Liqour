@@ -1,98 +1,126 @@
-// Accounts: phone + password. Two modes, same API:
-//  - supabase: Supabase Auth holds the password and issues the token (production, like Kabu Eats).
-//  - local:    bcrypt hash in our users table and our own signed token (dev and tests, no internet needed).
-// Either way the server, not the app, checks age, role and the access code.
-import bcrypt from 'bcryptjs';
+// Who is calling? Same model as Kabu Eats (server/src/auth/identity-service.js + token-verifier.js):
+// the browser signs up and signs in with Supabase Auth (phone + password); the API only verifies
+// the Supabase access token and maps it to our User row. LIQA differences: date of birth (18+)
+// is required before a profile exists, and there are only two roles, ADMIN and CUSTOMER.
+//
+// AUTH_MODE=local swaps Supabase for tokens this API signs itself (dev and tests only).
+import { createRemoteJWKSet, jwtVerify, SignJWT } from 'jose';
 import { randomUUID } from 'node:crypto';
-import { SignJWT, jwtVerify, createRemoteJWKSet } from 'jose';
-import { AppError, unauthorised, forbidden, conflict } from './errors.js';
+import { AppError, unauthorised } from './errors.js';
+import { checkAdminProof } from './access-code.js';
+import { normalisePhone } from '../domain/phone.js';
 
-const TOKEN_TTL = '7d';
+const MAX_TOKEN_LENGTH = 8192;
+const MAX_NAME_LENGTH = 80;
 
-export function createAuthProvider(cfg) {
-  return cfg.authMode === 'supabase' ? supabaseProvider(cfg.supabase) : localProvider(cfg.jwtSecret);
-}
+// ---------- Token verifiers: verify(token) -> claims | null, never throws ----------
 
-function localProvider(secret) {
-  const key = new TextEncoder().encode(secret);
-  const sign = (userId) => new SignJWT({}).setProtectedHeader({ alg: 'HS256' }).setSubject(userId)
-    .setIssuedAt().setExpirationTime(TOKEN_TTL).setIssuer('liqa-kabu').sign(key);
+export function supabaseVerifier({ url }) {
+  const base = url.replace(/\/+$/, '');
+  const keys = createRemoteJWKSet(new URL(`${base}/auth/v1/.well-known/jwks.json`));
   return {
-    mode: 'local',
-    // Returns { authId, passwordHash }; the caller creates the users row.
-    async register({ password }) {
-      return { authId: randomUUID(), passwordHash: await bcrypt.hash(password, 12) };
-    },
-    async signIn({ user, password }) {
-      // Compare even when the user is missing, so timing doesn't reveal which phones exist.
-      const ok = await bcrypt.compare(password, user?.passwordHash || '$2a$12$invalidinvalidinvalidinvalidinvalidinvalidinvalidinv');
-      if (!user || !ok) throw unauthorised('Wrong phone number or password.');
-      return { token: await sign(user.id) };
-    },
-    async issueToken(userId) { return { token: await sign(userId) }; },
     async verify(token) {
-      const { payload } = await jwtVerify(token, key, { issuer: 'liqa-kabu' });
-      return payload.sub;
-    },
-    async removeAuthUser() {}
-  };
-}
-
-function supabaseProvider({ url, anonKey, serviceRoleKey, jwtSecret }) {
-  const jwks = createRemoteJWKSet(new URL(url + '/auth/v1/.well-known/jwks.json'));
-  const hsKey = jwtSecret ? new TextEncoder().encode(jwtSecret) : null;
-  const call = async (path, { method = 'POST', key, body }) => {
-    const r = await fetch(url + path, {
-      method,
-      headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
-      body: body ? JSON.stringify(body) : undefined
-    });
-    const data = await r.json().catch(() => ({}));
-    return { ok: r.ok, status: r.status, data };
-  };
-  return {
-    mode: 'supabase',
-    async register({ phone, password }) {
-      // Admin API: creates a confirmed phone user without sending an SMS (no SMS at launch).
-      const r = await call('/auth/v1/admin/users', { key: serviceRoleKey, body: { phone, password, phone_confirm: true } });
-      if (!r.ok) {
-        if (r.status === 422 || /already/i.test(JSON.stringify(r.data))) throw conflict('PHONE_TAKEN', 'An account with this phone number already exists. Sign in instead.');
-        throw new AppError(502, 'AUTH_PROVIDER', 'Could not create the account right now. Please try again.');
+      if (typeof token !== 'string' || !token || token.length > MAX_TOKEN_LENGTH) return null;
+      try {
+        const { payload } = await jwtVerify(token, keys, {
+          issuer: `${base}/auth/v1`, audience: 'authenticated', algorithms: ['ES256', 'RS256'], clockTolerance: 5
+        });
+        if (typeof payload.sub !== 'string' || !payload.sub || payload.is_anonymous === true) return null;
+        const phone = clean(payload.phone);
+        return {
+          userId: payload.sub,
+          phone: phone ? normalisePhone(phone.startsWith('+') ? phone : '+' + phone) : null,
+          // Supabase only puts a phone in the token once it is confirmed; a present-but-null confirmed_at wins.
+          phoneConfirmed: Boolean(phone) && payload.phone_confirmed_at !== null,
+          name: cleanName(payload.user_metadata?.name),
+          sessionId: clean(payload.session_id),
+          accessVerified: payload.app_metadata?.access_code_ok === true // only the server can write app_metadata
+        };
+      } catch {
+        return null;
       }
-      return { authId: r.data.id, passwordHash: null };
-    },
-    async signIn({ phone, password }) {
-      const r = await call('/auth/v1/token?grant_type=password', { key: anonKey, body: { phone, password } });
-      if (!r.ok) throw unauthorised('Wrong phone number or password.');
-      return { token: r.data.access_token, refreshToken: r.data.refresh_token, expiresIn: r.data.expires_in };
-    },
-    async issueToken() { return null; }, // client signs in again after sign-up
-    async verify(token) {
-      const opts = { audience: 'authenticated' };
-      const { payload } = hsKey ? await jwtVerify(token, hsKey, opts) : await jwtVerify(token, jwks, opts);
-      return payload.sub;
-    },
-    async removeAuthUser(authId) {
-      await call('/auth/v1/admin/users/' + authId, { method: 'DELETE', key: serviceRoleKey }).catch(() => {});
     }
   };
 }
 
-// Express middleware factories.
-export function authenticate({ provider, prisma }) {
+const LOCAL_ISSUER = 'liqa-kabu-local';
+export function localVerifier({ secret }) {
+  const key = new TextEncoder().encode(secret);
+  return {
+    async sign({ userId, phone }) {
+      return new SignJWT({ phone, sid: randomUUID() }).setProtectedHeader({ alg: 'HS256' }).setSubject(userId)
+        .setIssuer(LOCAL_ISSUER).setIssuedAt().setExpirationTime('7d').sign(key);
+    },
+    async verify(token) {
+      if (typeof token !== 'string' || !token || token.length > MAX_TOKEN_LENGTH) return null;
+      try {
+        const { payload } = await jwtVerify(token, key, { issuer: LOCAL_ISSUER, algorithms: ['HS256'] });
+        return { userId: payload.sub, phone: payload.phone, phoneConfirmed: true, name: null, sessionId: payload.sid, accessVerified: false };
+      } catch {
+        return null;
+      }
+    }
+  };
+}
+
+// ---------- Express middleware ----------
+
+const BEARER = /^Bearer\s+(\S+)$/i;
+const fail = (status, code, message) => new AppError(status, code, message);
+
+/** Valid token required. Sets req.claims and req.user (null until the profile with date of birth exists). */
+export function identify({ verifier, prisma }) {
   return async (req, _res, next) => {
     try {
-      const m = /^Bearer (.+)$/.exec(req.get('authorization') || '');
-      if (!m) throw unauthorised();
-      let sub;
-      try { sub = await provider.verify(m[1]); } catch { throw unauthorised('Your session has ended. Please sign in again.'); }
-      const user = await prisma.user.findUnique({ where: { id: sub } });
-      if (!user) throw unauthorised('Account not found. Please sign up.');
+      const token = BEARER.exec(req.get('authorization') || '')?.[1];
+      const claims = token ? await verifier.verify(token) : null;
+      if (!claims) throw unauthorised('Sign in to continue.');
+      if (!claims.phoneConfirmed || !claims.phone) throw unauthorised('Confirm your phone number to continue.');
+      let user = await prisma.user.findUnique({ where: { id: claims.userId } });
+      // Staff match payments by phone, so a confirmed phone change must reach our row (as in Kabu Eats).
+      if (user && user.phone !== claims.phone) {
+        try {
+          user = await prisma.user.update({ where: { id: user.id }, data: { phone: claims.phone } });
+        } catch (e) {
+          if (e.code === 'P2002') throw fail(409, 'ACCOUNT_CONFLICT', 'An account already uses that phone number.');
+          throw e;
+        }
+      }
+      req.claims = claims;
       req.user = user;
       next();
     } catch (e) { next(e); }
   };
 }
 
-export const requireAdmin = (req, _res, next) =>
-  next(req.user?.role === 'ADMIN' ? undefined : forbidden());
+export const isAccessVerified = (req) => req.claims?.accessVerified === true || req.user?.accessVerified === true;
+
+/** Profile (with date of birth) required, plus the customer access code when the policy asks for it. */
+export function requireCustomer({ policy }) {
+  return (req, _res, next) => {
+    if (!req.user) return next(fail(403, 'PROFILE_REQUIRED', 'Add your name and date of birth to continue.'));
+    if (policy.customerRequired && !isAccessVerified(req)) return next(fail(403, 'ACCESS_CODE_REQUIRED', 'Enter your access code to continue.'));
+    next();
+  };
+}
+
+/** ADMIN role, plus the admin code proof for this sign-in session when the policy asks for it. */
+export function requireAdmin({ policy, onDenied }) {
+  return async (req, _res, next) => {
+    if (req.user?.role !== 'ADMIN') {
+      await onDenied?.(req);
+      return next(fail(403, 'FORBIDDEN', 'You are not allowed to do that.'));
+    }
+    if (policy.adminRequired && !checkAdminProof({ key: policy.proofKey, proof: req.get('x-access-proof'), userId: req.user.id, sessionId: req.claims.sessionId })) {
+      return next(fail(403, 'ADMIN_CODE_REQUIRED', 'Enter the admin code to continue.'));
+    }
+    next();
+  };
+}
+
+function clean(v) { return typeof v === 'string' && v.trim() ? v.trim() : null; }
+function cleanName(v) {
+  if (typeof v !== 'string') return null;
+  const c = v.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME_LENGTH).trim();
+  return c || null;
+}

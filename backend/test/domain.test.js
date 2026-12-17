@@ -22,10 +22,11 @@ test('delivery fee: KES 20 + KES 25/km in 500 m steps, at least one step', () =>
   assert.throws(() => deliveryFeeKes(-1, fee));
 });
 
-test('phone numbers normalise to 254 format', () => {
-  assert.equal(normalisePhone('0712 345 678'), '254712345678');
-  assert.equal(normalisePhone('+254 112 345 678'), '254112345678');
-  assert.equal(normalisePhone('254712345678'), '254712345678');
+test('phone numbers normalise to +254 format (Kabu Eats rule)', () => {
+  assert.equal(normalisePhone('0712 345 678'), '+254712345678');
+  assert.equal(normalisePhone('+254 112 345 678'), '+254112345678');
+  assert.equal(normalisePhone('254712345678'), '+254712345678');
+  assert.equal(normalisePhone('712345678'), '+254712345678');
   assert.equal(normalisePhone('0812345678'), null);
   assert.equal(normalisePhone('12345'), null);
 });
@@ -86,4 +87,24 @@ test('bundle anchor is computed from current single prices', () => {
   const b = { priceKes: 3600, items: [{ qty: 1, productSize: { sellPriceKes: 2900 } }, { qty: 1, productSize: { sellPriceKes: 1150 } }] };
   assert.deepEqual(bundleAnchor(b), { separateKes: 4050, saveKes: 450, savePct: 11 });
   assert.equal(bundleAnchor({ priceKes: 5000, items: [{ qty: 2, productSize: { sellPriceKes: 2000 } }] }).saveKes, 0);
+});
+
+import { hashAccessCode, verifyAccessCode, issueAdminProof, checkAdminProof } from '../src/lib/access-code.js';
+
+test('access codes: scrypt hash verifies only the right 6-digit code', async () => {
+  const hash = await hashAccessCode('246810');
+  assert.match(hash, /^scrypt\$16384\$8\$1\$/);
+  assert.equal(await verifyAccessCode('246810', hash), true);
+  assert.equal(await verifyAccessCode('246811', hash), false);
+  assert.equal(await verifyAccessCode('24681', hash), false);
+  assert.equal(await verifyAccessCode('246810', 'garbage'), false);
+});
+
+test('admin proof: tied to user, session and 12 h expiry', () => {
+  const key = Buffer.alloc(32, 7), now = new Date('2026-12-17T10:00:00Z');
+  const proof = issueAdminProof({ key, userId: 'u1', sessionId: 's1', now });
+  assert.equal(checkAdminProof({ key, proof, userId: 'u1', sessionId: 's1', now }), true);
+  assert.equal(checkAdminProof({ key, proof, userId: 'u1', sessionId: 's2', now }), false);
+  assert.equal(checkAdminProof({ key, proof, userId: 'u2', sessionId: 's1', now }), false);
+  assert.equal(checkAdminProof({ key, proof, userId: 'u1', sessionId: 's1', now: new Date('2026-12-17T22:00:01Z') }), false);
 });

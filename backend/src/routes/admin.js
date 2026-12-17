@@ -1,6 +1,5 @@
 // Admin API (/api/admin). Every route needs role ADMIN; every change is written to the audit log.
 import { Router } from 'express';
-import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { h, bad, notFound, conflict } from '../lib/errors.js';
 import { audit } from '../lib/audit.js';
@@ -255,7 +254,7 @@ export function adminRoutes({ prisma }) {
   }));
 
   // ---------- Store settings, hours, licence, sales mode ----------
-  const settingsView = (s) => { const { accessCodeHash, ...rest } = s; return { ...rest, licence: licenceState(s) }; };
+  const settingsView = (s) => ({ ...s, licence: licenceState(s) });
 
   r.get('/settings', h(async (_req, res) => {
     const store = await loadStore(prisma);
@@ -265,7 +264,7 @@ export function adminRoutes({ prisma }) {
   r.patch('/settings', h(async (req, res) => {
     const b = z.object({
       storeName: z.string().trim().min(2).max(60), tillNumber: z.string().regex(/^\d{5,8}$/, 'Till numbers are 5 to 8 digits.'),
-      whatsappNumber: z.string().regex(/^254[17]\d{8}$/, 'Use 2547XXXXXXXX.'),
+      whatsappNumber: z.string().regex(/^254[17]\d{8}$/, 'Use 2547XXXXXXXX (no plus, for wa.me links).'),
       licenceNo: z.string().trim().min(3).max(60).nullable(), licenceExpiry: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(),
       salesMode: z.enum(['DELIVERY', 'SHOWCASE']), pickupEnabled: z.boolean(),
       deliveryBaseKes: kes, deliveryPerKmKes: kes, deliveryStepM: z.number().int().min(100).max(5000),
@@ -289,12 +288,6 @@ export function adminRoutes({ prisma }) {
     res.json(await prisma.storeHours.findMany({ orderBy: { weekday: 'asc' } }));
   }));
 
-  r.post('/access-code', h(async (req, res) => {
-    const { code } = z.object({ code: z.string().regex(/^\d{6}$/) }).parse(req.body);
-    await prisma.storeSettings.update({ where: { id: 1 }, data: { accessCodeHash: await bcrypt.hash(code, 10) } });
-    await audit(prisma, req.user.id, 'accessCode.rotate', 'storeSettings', 1, null); // never log the code
-    res.json({ ok: true });
-  }));
 
   // ---------- Users (roles: ADMIN or CUSTOMER only) ----------
   r.get('/users', h(async (req, res) => {

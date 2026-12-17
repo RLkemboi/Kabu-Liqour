@@ -2,38 +2,39 @@ import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
 import { errorMiddleware, notFound } from './lib/errors.js';
-import { authenticate as authFactory } from './lib/auth.js';
+import { identify, requireCustomer, requireAdmin, supabaseVerifier, localVerifier } from './lib/auth.js';
+import { accessPolicy } from './lib/access-code.js';
+import { createSupabaseServer } from './lib/supabase-server.js';
 import { audit } from './lib/audit.js';
 import { publicRoutes } from './routes/public.js';
 import { authRoutes } from './routes/auth.js';
 import { orderRoutes } from './routes/orders.js';
 import { adminRoutes } from './routes/admin.js';
 
-export function createApp({ prisma, provider, cfg, rateLimits = true }) {
+// deps can override verifier / supabase / policy (tests do).
+export function createApp({ prisma, cfg, env = process.env, rateLimits = true, ...deps }) {
+  const supa = cfg.authMode === 'supabase';
+  const verifier = deps.verifier ?? (supa ? supabaseVerifier(cfg.supabase) : localVerifier({ secret: cfg.jwtSecret }));
+  const supabase = deps.supabase ?? (supa ? createSupabaseServer(cfg.supabase) : null);
+  const policy = deps.policy ?? accessPolicy({ env, proofSecret: supa ? cfg.supabase.serviceRoleKey : cfg.jwtSecret });
+
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 1); // behind Railway / Cloudflare
   app.use(helmet());
-  app.use(cors({ origin: cfg.corsOrigins, credentials: false }));
+  app.use(cors({ origin: cfg.corsOrigins, allowedHeaders: ['Content-Type', 'Authorization', 'x-access-proof'] }));
   app.use(express.json({ limit: '50kb' }));
 
-  const authenticate = authFactory({ provider, prisma });
-  const requireAdmin = async (req, _res, next) => {
-    if (req.user?.role === 'ADMIN') return next();
-    // Blueprint rule: non-admin attempts get 403 and an audit entry.
-    await audit(prisma, req.user?.id, 'admin.denied', 'route', null, { method: req.method, path: req.originalUrl }).catch(() => {});
-    next(Object.assign(new Error(), { status: 403 }));
-  };
+  const who = identify({ verifier, prisma });
+  // Blueprint rule: non-admin attempts on admin routes get 403 and an audit entry.
+  const onDenied = (req) => audit(prisma, req.user?.id, 'admin.denied', 'route', null, { method: req.method, path: req.originalUrl }).catch(() => {});
 
   app.use('/api', publicRoutes({ prisma }));
-  app.use('/api/auth', authRoutes({ prisma, provider, cfg, authenticate, limits: rateLimits }));
-  app.use('/api/orders', authenticate, orderRoutes({ prisma }));
-  app.use('/api/admin', authenticate, requireAdmin, adminRoutes({ prisma }));
+  app.use('/api/auth', authRoutes({ prisma, cfg, policy, identify: who, verifier, supabase, limits: rateLimits }));
+  app.use('/api/orders', who, requireCustomer({ policy }), orderRoutes({ prisma }));
+  app.use('/api/admin', who, requireAdmin({ policy, onDenied }), adminRoutes({ prisma }));
 
   app.use((_req, _res, next) => next(notFound()));
-  app.use((err, req, res, next) => {
-    if (err?.status === 403 && !err.code) return res.status(403).json({ error: { code: 'FORBIDDEN', message: 'You are not allowed to do that.' } });
-    return errorMiddleware(err, req, res, next);
-  });
+  app.use(errorMiddleware);
   return app;
 }

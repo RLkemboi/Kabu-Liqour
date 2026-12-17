@@ -65,15 +65,13 @@ enum HandoverResult {
 }
 
 model User {
-  // Same id as the Supabase Auth user (or the local auth user in dev).
+  // Same id as the Supabase Auth user (or the local dev credential).
   id             String    @id @db.Uuid
-  phone          String    @unique // normalised 2547XXXXXXXX / 2541XXXXXXXX
+  phone          String    @unique // +2547XXXXXXXX / +2541XXXXXXXX, as in Supabase
   name           String
   dateOfBirth    DateTime  @db.Date
   role           Role      @default(CUSTOMER)
-  // Local-auth only (dev/tests). Null when Supabase Auth owns the password.
-  passwordHash   String?
-  accessVerified Boolean   @default(false) // entered the 6-digit access code
+  accessVerified Boolean   @default(false) // entered the 6-digit customer access code (server-written)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -178,7 +176,6 @@ model StoreSettings {
   deliveryStepM    Int       @default(500)
   serviceFeeKes    Int       @default(0)
   minAge           Int       @default(18)
-  accessCodeHash   String // bcrypt of the 6-digit access code
   updatedAt        DateTime  @updatedAt
 }
 
@@ -267,4 +264,12 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+// AUTH_MODE=local only (dev and tests): stands in for Supabase Auth. Empty in production.
+model LocalCredential {
+  id           String   @id @db.Uuid
+  phone        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
 }

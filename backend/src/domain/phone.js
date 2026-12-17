@@ -1,9 +1,9 @@
-// Kenyan mobile numbers: 07XX / 01XX, or 254 / +254 followed by 7XX / 1XX.
-// Stored as 2547XXXXXXXX or 2541XXXXXXXX. Returns null when invalid.
+// Kenyan mobile numbers, same rule as Kabu Eats normalisePhone:
+// 07.., 01.., 7.., 1.., 254.. or +254.. become +2547XXXXXXXX / +2541XXXXXXXX (Supabase phone format).
+// Returns null when it isn't a Kenyan mobile number.
 export function normalisePhone(input) {
   if (typeof input !== 'string') return null;
-  const d = input.replace(/\D/g, '');
-  if (/^0[17]\d{8}$/.test(d)) return '254' + d.slice(1);
-  if (/^254[17]\d{8}$/.test(d)) return d;
-  return null;
+  const digits = input.replace(/[^\d+]/g, '');
+  const m = /^(?:\+?254|0)?([17]\d{8})$/.exec(digits);
+  return m ? `+254${m[1]}` : null;
 }
