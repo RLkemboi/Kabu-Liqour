@@ -1,0 +1,270 @@
+// LIQA KABU database. One store, its own stock.
+// Money is whole Kenyan shillings (Int). Never floats.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  CUSTOMER
+}
+
+enum Size {
+  QUARTER // 250 ml
+  HALF // 500 ml
+  MZINGA // 750 ml
+}
+
+enum SalesMode {
+  DELIVERY // full ordering
+  SHOWCASE // catalog only, no checkout (legal fallback switch)
+}
+
+enum Fulfilment {
+  DELIVERY
+  PICKUP
+}
+
+enum DropOff {
+  DOOR
+  GATE
+}
+
+// Back-office lifecycle (staff only). Customers see a simpler status, see src/domain/status.js.
+enum OrderStatus {
+  NEW // placed, M-Pesa code entered
+  PAYMENT_REJECTED
+  PAID // payment matched, stock taken
+  PACKING
+  RIDER_ASSIGNED
+  READY_FOR_PICKUP
+  ON_THE_WAY
+  DELIVERED // or collected, for pickup
+  REFUSED // ID check failed at handover
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  MATCHED
+  REJECTED
+}
+
+enum HandoverResult {
+  PASSED
+  NO_ID
+  UNDER_AGE
+  INTOXICATED
+  NO_ONE_HOME
+}
+
+model User {
+  // Same id as the Supabase Auth user (or the local auth user in dev).
+  id             String    @id @db.Uuid
+  phone          String    @unique // normalised 2547XXXXXXXX / 2541XXXXXXXX
+  name           String
+  dateOfBirth    DateTime  @db.Date
+  role           Role      @default(CUSTOMER)
+  // Local-auth only (dev/tests). Null when Supabase Auth owns the password.
+  passwordHash   String?
+  accessVerified Boolean   @default(false) // entered the 6-digit access code
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  orders          Order[]
+  auditEntries    AuditLog[]
+  deliveryChecks  DeliveryCheck[]
+}
+
+model Category {
+  id        Int       @id @default(autoincrement())
+  slug      String    @unique
+  name      String
+  sortOrder Int       @default(0)
+  active    Boolean   @default(true)
+  products  Product[]
+}
+
+model Product {
+  id          Int           @id @default(autoincrement())
+  slug        String        @unique
+  categoryId  Int
+  category    Category      @relation(fields: [categoryId], references: [id])
+  name        String
+  kind        String // e.g. "IRISH WHISKEY"
+  abv         Decimal       @db.Decimal(4, 1)
+  description String        @default("")
+  imageUrl    String?
+  videoUrl    String?
+  sortOrder   Int           @default(0)
+  active      Boolean       @default(true)
+  sizes       ProductSize[]
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+}
+
+model ProductSize {
+  id           Int          @id @default(autoincrement())
+  productId    Int
+  product      Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  size         Size
+  volumeMl     Int
+  sellPriceKes Int
+  buyPriceKes  Int // never sent to customers
+  stockQty     Int          @default(0)
+  lowStockAt   Int          @default(3)
+  active       Boolean      @default(true)
+  bundleItems  BundleItem[]
+  orderItems   OrderItem[]
+  updatedAt    DateTime     @updatedAt
+
+  @@unique([productId, size])
+}
+
+model Bundle {
+  id          Int          @id @default(autoincrement())
+  slug        String       @unique
+  name        String
+  priceKes    Int
+  description String       @default("")
+  imageUrl    String?
+  sortOrder   Int          @default(0)
+  active      Boolean      @default(true)
+  items       BundleItem[]
+  orderItems  OrderItem[]
+  updatedAt   DateTime     @updatedAt
+}
+
+model BundleItem {
+  id            Int         @id @default(autoincrement())
+  bundleId      Int
+  bundle        Bundle      @relation(fields: [bundleId], references: [id], onDelete: Cascade)
+  productSizeId Int
+  productSize   ProductSize @relation(fields: [productSizeId], references: [id])
+  qty           Int         @default(1)
+
+  @@unique([bundleId, productSizeId])
+}
+
+// Kabu Eats delivery places. None are hostels or schools; admin can block any.
+model Place {
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  distanceM   Int // road metres from the store
+  blocked     Boolean  @default(false)
+  blockReason String?
+  sortOrder   Int      @default(0)
+  orders      Order[]
+}
+
+// Exactly one row, id = 1.
+model StoreSettings {
+  id               Int       @id @default(1)
+  storeName        String    @default("LIQA KABU")
+  tillNumber       String
+  whatsappNumber   String
+  licenceNo        String?
+  licenceExpiry    DateTime? @db.Date
+  salesMode        SalesMode @default(DELIVERY)
+  pickupEnabled    Boolean   @default(true)
+  deliveryBaseKes  Int       @default(20)
+  deliveryPerKmKes Int       @default(25)
+  deliveryStepM    Int       @default(500)
+  serviceFeeKes    Int       @default(0)
+  minAge           Int       @default(18)
+  accessCodeHash   String // bcrypt of the 6-digit access code
+  updatedAt        DateTime  @updatedAt
+}
+
+// Legal selling hours, Africa/Nairobi time. One row per weekday (0 = Sunday).
+// closesAt "24:00" means midnight. closesAt earlier than opensAt means it runs past midnight.
+model StoreHours {
+  weekday  Int     @id
+  opensAt  String // "HH:MM"
+  closesAt String // "HH:MM"
+  closed   Boolean @default(false)
+}
+
+model Order {
+  id              String        @id @default(uuid()) @db.Uuid
+  ref             String        @unique // short code customers read out, e.g. LK-7Q2M4
+  userId          String        @db.Uuid
+  user            User          @relation(fields: [userId], references: [id])
+  fulfilment      Fulfilment
+  placeId         Int?
+  place           Place?        @relation(fields: [placeId], references: [id])
+  room            String?
+  floor           String?
+  dropOff         DropOff?
+  note            String?
+  status          OrderStatus   @default(NEW)
+  paymentStatus   PaymentStatus @default(PENDING)
+  rejectReason    String?
+  mpesaCode       String        @unique
+  subtotalKes     Int
+  deliveryFeeKes  Int
+  serviceFeeKes   Int
+  totalKes        Int
+  distanceM       Int?
+  riderName       String?
+  riderPhone      String?
+  items           OrderItem[]
+  checks          DeliveryCheck[]
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  paidAt          DateTime?
+  dispatchedAt    DateTime?
+  completedAt     DateTime?
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+}
+
+// One line per single bottle or per bundle. Prices copied at order time.
+model OrderItem {
+  id               Int          @id @default(autoincrement())
+  orderId          String       @db.Uuid
+  order            Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productSizeId    Int?
+  productSize      ProductSize? @relation(fields: [productSizeId], references: [id])
+  bundleId         Int?
+  bundle           Bundle?      @relation(fields: [bundleId], references: [id])
+  name             String
+  sizeLabel        String?
+  qty              Int
+  unitSellPriceKes Int
+  unitBuyPriceKes  Int
+  // For bundles: the bottles it contains, frozen at order time: [{productSizeId, qty}]
+  components       Json?
+}
+
+// ID check at handover: result only, never ID photos (Data Protection Act 2019).
+model DeliveryCheck {
+  id         Int            @id @default(autoincrement())
+  orderId    String         @db.Uuid
+  order      Order          @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  result     HandoverResult
+  notes      String?
+  recordedBy String         @db.Uuid
+  recorder   User           @relation(fields: [recordedBy], references: [id])
+  createdAt  DateTime       @default(now())
+}
+
+model AuditLog {
+  id        Int      @id @default(autoincrement())
+  actorId   String?  @db.Uuid
+  actor     User?    @relation(fields: [actorId], references: [id])
+  action    String
+  entity    String
+  entityId  String?
+  details   Json?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
